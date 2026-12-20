@@ -54,6 +54,10 @@ FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 6.0
+# m/s: a custom stop distance applies fully below the first speed and fades out by the second. Fading it in during
+# the approach keeps braking onset within ~1 m of stock while the stop still lands near the setting; it never
+# targets closer than the setting.
+STOP_DISTANCE_BLEND_V = [7.5, 20.0]
 MIN_X_LEAD_FACTOR = 0.5
 
 # model/radar fusion
@@ -354,7 +358,9 @@ class LongitudinalMpc:
 
     self.params[:,0] = ACCEL_MIN
     self.params[:,1] = ACCEL_MAX
-    self.params[:,2] = np.min(x_obstacles, axis=1) + (STOP_DISTANCE - self.stop_distance)
+    # A custom stop distance fades in as the car slows, so braking for a lead starts about where stock does
+    stop_distance_offset = (STOP_DISTANCE - self.stop_distance) * np.interp(self.x0[1], STOP_DISTANCE_BLEND_V, [1.0, 0.0])
+    self.params[:,2] = np.min(x_obstacles, axis=1) + stop_distance_offset
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
     self.params[:,5] = LEAD_DANGER_FACTOR

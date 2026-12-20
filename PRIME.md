@@ -7,11 +7,23 @@ which is the branch the device installs.
 
 | Param | Page | Values | What it does |
 |---|---|---|---|
-| `AutospeedMode` | Cruise | 0 Full (stock), 1 Stops Only | Stops Only: the driving model can still stop the car and make clear slowdowns, but can no longer hold it below the set speed |
-| `LeadStopDistance` | Cruise | 3.0–8.0 m, default 6.0 | Radar distance kept to a stopped lead car |
-| `ToyotaQuickLaunch` | Vehicle › Toyota | on/off | Hybrids: start the gas request at zero when pulling away instead of first unwinding the standstill brake hold |
+| `AutospeedMode` | Cruise | 0 Full (stock), 1 Highway | Highway: when the set speed is above `AutospeedHighwaySpeed` and the car is within 5 mph of it, cruise holds the set speed. The model takes over immediately when it brakes at -0.6 m/s^2 or harder, or when its plan shows a stop or a drop below 0.6x the current speed (or more than 15 mph) |
+| `AutospeedHighwaySpeed` | Cruise | 25-80 mph, default 35 | Threshold for Highway mode |
+| `LeadStopDistance` | Cruise | 3.0-8.0 m, default 6.0 | Radar distance kept to a stopped lead car. Fades in below 45 mph and applies fully below 17 mph, so braking starts within ~1 m of where stock starts |
+| `CruiseSpeedTolerance` | Cruise | 0-5 mph, default 0 | Lets speed drift up to this much over the set speed and half as much under, with part of the grade acting on the car inside that band |
+| `ToyotaQuickLaunch` | Vehicle > Toyota | on/off | Hybrids: start the gas request at zero when pulling away instead of first unwinding the standstill brake hold |
 
-`AutospeedMode` and `LeadStopDistance` take effect within 3 s. `ToyotaQuickLaunch` takes effect on the next drive.
+Everything except `ToyotaQuickLaunch` takes effect within 3 s. `ToyotaQuickLaunch` takes effect on the next drive.
+
+## Testing
+
+Run these on the device against a copy of the install, with the changed files copied in:
+`PYTHONPATH=<copy>:<copy>/openpilot python3 prime_tools/<script>`.
+
+- `test_prime.py`: unit checks for Autospeed, cruise tolerance and stop distance.
+- `test_quick_launch.py`: the Toyota launch timing.
+- `replay_planner.py <route> <mode>`: runs a drive's rlogs back through the planner, so two modes can be compared
+  frame by frame. Use it before shipping any planner change.
 
 ## Layout
 

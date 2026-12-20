@@ -1,0 +1,71 @@
+"""Offline checks for prime tuning v2. Run inside a copy of the device install."""
+import types, numpy as np
+from openpilot.common.constants import CV
+from openpilot.common.realtime import DT_MDL
+from openpilot.sunnypilot.selfdrive.controls.lib import longitudinal_planner as lpsp
+SP = lpsp.LongitudinalPlannerSP
+MPH = CV.MPH_TO_MS
+
+def fake_sm(plan_speeds, should_stop=False, pitch=0.0):
+  model = types.SimpleNamespace(action=types.SimpleNamespace(shouldStop=should_stop), velocity=types.SimpleNamespace(x=plan_speeds))
+  cc = types.SimpleNamespace(orientationNED=[0.0, pitch, 0.0])
+  return {'modelV2': model, 'carControl': cc}
+
+def planner_stub(mode, hwy_mph=35.0, tol_mph=0.0):
+  o = types.SimpleNamespace(autospeed_mode=mode, autospeed_highway_speed=hwy_mph*MPH, autospeed_weight=1.0, cruise_speed_tolerance=tol_mph*MPH)
+  o.model_plans_slowdown = lambda sm, v: SP.model_plans_slowdown(o, sm, v)
+  return o
+
+# ---------- 1. Autospeed Highway ----------
+v = 44*MPH; e2e, others = -0.05, 0.3   # model mildly holding back, cruise wants to accelerate
+o = planner_stub(lpsp.AUTOSPEED_FULL)
+assert SP.apply_autospeed_mode(o, fake_sm([v*0.95]*33), v, 50*MPH, e2e, others) == e2e
+o = planner_stub(lpsp.AUTOSPEED_HIGHWAY)
+out = [SP.apply_autospeed_mode(o, fake_sm([v*0.95]*33), v, 50*MPH, e2e, others) for _ in range(int(3/DT_MDL))]
+assert abs(out[-1] - others) < 1e-6 and out[0] < out[-1], "released smoothly to cruise"
+print(f"highway, open road: model released over {sum(1 for x in out if x < others - 1e-6)*DT_MDL:.1f}s -> {out[-1]:.2f}")
+for name, plan, stop in [("stop ahead", [v, 10, 2, 0], False), ("roundabout 0.36x", [v, v*0.36], False), ("15mph drop", [v, v-7.5], False), ("shouldStop", [v], True)]:
+  got = SP.apply_autospeed_mode(o, fake_sm(plan, stop), v, 50*MPH, -0.8, others)
+  assert got == -0.8, (name, got)
+print("highway: stops, roundabouts, big drops and shouldStop hand control back to the model immediately")
+o = planner_stub(lpsp.AUTOSPEED_HIGHWAY)
+assert SP.apply_autospeed_mode(o, fake_sm([v*0.95]*33), 30*MPH, 30*MPH, e2e, others) == e2e
+print("highway: set speed at/below threshold behaves like Full")
+o = planner_stub(lpsp.AUTOSPEED_HIGHWAY)
+assert SP.apply_autospeed_mode(o, fake_sm([v*0.95]*33), 20*MPH, 57*MPH, e2e, others) == e2e
+print("highway: driving slowly with a high set speed behaves like Full")
+o = planner_stub(lpsp.AUTOSPEED_HIGHWAY)
+assert SP.apply_autospeed_mode(o, fake_sm([v*0.95]*33), v, 50*MPH, -0.7, others) == -0.7
+print("highway: firm model braking always counts")
+
+# ---------- 2. Cruise tolerance ----------
+o = planner_stub(lpsp.AUTOSPEED_FULL, tol_mph=2.0); vc = 45*MPH
+assert SP.apply_cruise_tolerance(o, fake_sm([]), vc, vc) == vc
+assert abs(SP.apply_cruise_tolerance(o, fake_sm([]), vc, vc + 3*MPH) - (vc + 2*MPH)) < 1e-6
+assert abs(SP.apply_cruise_tolerance(o, fake_sm([]), vc, vc - 2*MPH) - (vc - 1*MPH)) < 1e-6
+down = SP.apply_cruise_tolerance(o, fake_sm([], pitch=-0.05), vc, vc + 0.5*MPH) - (vc + 0.5*MPH)
+up = SP.apply_cruise_tolerance(o, fake_sm([], pitch=0.05), vc, vc) - vc
+assert down > 0 and up < 0
+o0 = planner_stub(lpsp.AUTOSPEED_FULL, tol_mph=0.0)
+assert SP.apply_cruise_tolerance(o0, fake_sm([], pitch=-0.05), vc, vc + 1) == vc
+print(f"cruise tolerance ok: 3% downhill adds {down:.2f} m/s^2, 3% uphill {up:.2f} m/s^2; 0 mph is stock")
+
+# ---------- 3. MPC stop distance: same braking start, closer final gap ----------
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, STOP_DISTANCE
+def stop_run(stop_distance, v0=15.6, lead_x=90.0):
+  mpc = LongitudinalMpc(); mpc.stop_distance = stop_distance
+  lead = types.SimpleNamespace(present=True, dRel=lead_x, vLead=0.0, aLeadK=0.0, aLeadTau=1.5, modelProb=0.0)
+  radar = types.SimpleNamespace(leadOne=lead, leadTwo=types.SimpleNamespace(present=False))
+  x, v, a, dt, brake_start = 0.0, v0, 0.0, 0.05, None
+  for i in range(2000):
+    lead.dRel = lead_x - x
+    mpc.set_cur_state(v, a); mpc.update(None, radar)
+    a = float(np.interp(0.1, [0, 0.2], mpc.a_solution[:2]))
+    if brake_start is None and a < -0.3: brake_start = lead_x - x
+    v = max(0.0, v + a*dt); x += v*dt
+    if v < 0.02 and i > 50: break
+  return lead_x - x, brake_start
+g6, b6 = stop_run(STOP_DISTANCE); g4, b4 = stop_run(4.0); g35, b35 = stop_run(3.5)
+print(f"from 35 mph: stock stop {g6:.2f} m (braking from {b6:.1f} m) | 4.0: {g4:.2f} m (from {b4:.1f} m) | 3.5: {g35:.2f} m (from {b35:.1f} m)")
+assert g35 < g4 < g6 and g35 > 3.2 and abs(b4 - b6) < 1.0 and abs(b35 - b6) < 1.0, "braking must start where stock does"
+print("ALL OK")

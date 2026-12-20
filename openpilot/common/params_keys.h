@@ -251,6 +251,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // longitudinal tuning
     {"AutospeedMode", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AutospeedHighwaySpeed", {PERSISTENT | BACKUP, FLOAT, "35.0"}},
+    {"CruiseSpeedTolerance", {PERSISTENT | BACKUP, FLOAT, "0.0"}},
     {"LeadStopDistance", {PERSISTENT | BACKUP, FLOAT, "6.0"}},
 
     {"BlindSpot", {PERSISTENT | BACKUP, BOOL, "0"}},

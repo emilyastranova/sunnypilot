@@ -117,11 +117,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
+    # with a speed tolerance set, the cruise law lets speed drift around v_cruise (equals v_cruise when it is off)
+    v_cruise_law = self.apply_cruise_tolerance(sm, v_cruise, self.v_desired_filter.x)
+    self.a_cruise = get_cruise_accel(v_cruise_law, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
-    output_a_target_e2e = self.apply_autospeed_mode(output_a_target_e2e, output_should_stop_e2e)
+    output_a_target_e2e = self.apply_autospeed_mode(sm, v_ego, v_cruise, output_a_target_e2e,
+                                                    min(output_a_target_mpc, self.a_cruise))
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),

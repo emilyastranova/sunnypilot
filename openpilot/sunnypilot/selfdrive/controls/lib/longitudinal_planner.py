@@ -12,7 +12,7 @@ from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
-from opendbc.car.interfaces import ACCEL_MAX
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
@@ -27,13 +27,23 @@ from openpilot.sunnypilot.models.helpers import get_active_bundle
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 
 # AutospeedMode param values
-AUTOSPEED_FULL = 0        # stock 1.0: the driving model's speed choice always competes with cruise and lead
-AUTOSPEED_STOPS_ONLY = 1  # the model may only slow down: stops, and clear decelerations
+AUTOSPEED_FULL = 0     # stock 1.0: the driving model's speed choice always competes with cruise and lead
+AUTOSPEED_HIGHWAY = 1  # above AutospeedHighwaySpeed, the model only takes over for a real slowdown ahead
 
-# In stops-only mode, the model's accel counts fully at or below the first value, and not at all above the second
-AUTOSPEED_STOPS_ONLY_BLEND = [-1.0, -0.4]  # m/s^2
+# A real slowdown: the model's planned speed over its horizon falls below this fraction of the current speed,
+# or by more than this much. From logs, stops and roundabouts plan 0.15-0.5x, cruising at a preferred speed ~0.95x.
+AUTOSPEED_SLOWDOWN_RATIO = 0.6
+AUTOSPEED_SLOWDOWN_DROP = 7.0  # m/s (~15 mph)
+AUTOSPEED_RELEASE_TIME = 2.0   # s to hand speed back to cruise after a slowdown clears; taking over is immediate
+AUTOSPEED_TAKEOVER_ACCEL = -0.6  # m/s^2: model braking at least this hard always counts, whatever its plan shows
+AUTOSPEED_HIGHWAY_EGO_MARGIN = 5.0 * CV.MPH_TO_MS  # also require the car itself to be near highway speed
+AUTOSPEED_HIGHWAY_SPEED_RANGE = (25.0, 80.0)  # mph
 
 LEAD_STOP_DISTANCE_RANGE = (3.0, 8.0)  # m, radar distance to the lead when stopped behind it
+CRUISE_SPEED_TOLERANCE_RANGE = (0.0, 5.0)  # mph
+CRUISE_UNDER_TOLERANCE_FACTOR = 0.5  # drift under the set speed (uphill) by half the tolerance
+CRUISE_GRADE_FEEL = 0.4  # inside the tolerance band, let this fraction of the grade act on the car
+CRUISE_GRADE_ACCEL_LIMIT = 0.4  # m/s^2
 
 
 class NoCurveSpeed:
@@ -66,23 +76,71 @@ class LongitudinalPlannerSP:
     self.params = Params()
     self.params_frame = 0
     self.autospeed_mode = AUTOSPEED_FULL
+    self.autospeed_highway_speed = 35.0 * CV.MPH_TO_MS
+    self.cruise_speed_tolerance = 0.0
+    self.autospeed_weight = 1.0  # 1: the model's accel competes as in stock, 0: it cannot hold the car back
     self._read_long_tuning_params()
 
   def _read_long_tuning_params(self) -> None:
     self.autospeed_mode = self.params.get("AutospeedMode", return_default=True) or AUTOSPEED_FULL
+    highway_speed = self.params.get("AutospeedHighwaySpeed", return_default=True)
+    self.autospeed_highway_speed = float(np.clip(highway_speed, *AUTOSPEED_HIGHWAY_SPEED_RANGE)) * CV.MPH_TO_MS
     stop_distance = self.params.get("LeadStopDistance", return_default=True)
     self.mpc.stop_distance = float(np.clip(stop_distance, *LEAD_STOP_DISTANCE_RANGE))
+    tolerance = self.params.get("CruiseSpeedTolerance", return_default=True)
+    self.cruise_speed_tolerance = float(np.clip(tolerance, *CRUISE_SPEED_TOLERANCE_RANGE)) * CV.MPH_TO_MS
 
-  def apply_autospeed_mode(self, a_target_e2e: float, should_stop_e2e: bool) -> float:
-    """In stops-only mode, keep the model from holding the car below the cruise or lead plan.
+  def model_plans_slowdown(self, sm: messaging.SubMaster, v_ego: float) -> bool:
+    model = sm['modelV2']
+    if model.action.shouldStop:
+      return True
+    planned_speeds = model.velocity.x
+    if not len(planned_speeds):
+      return True  # no plan: leave the model in charge
+    plan_min = min(planned_speeds)
+    return bool(plan_min < AUTOSPEED_SLOWDOWN_RATIO * v_ego or v_ego - plan_min > AUTOSPEED_SLOWDOWN_DROP)
 
-    The model still decides stops (should_stop) and any clear deceleration, so red lights and stop signs
-    are handled as before; mild model slowdowns on an open road are dropped in favour of cruise and lead.
+  def apply_autospeed_mode(self, sm: messaging.SubMaster, v_ego: float, v_cruise: float,
+                           a_target_e2e: float, a_target_others: float) -> float:
+    """Highway mode: above the set-speed threshold, keep the model from holding the car below cruise or lead.
+
+    Only applies while both the set speed and the car's speed are near highway speed. The model takes over again
+    at once when it brakes firmly or its plan shows a real slowdown (stop, roundabout, sharp drop), and its stop
+    decision is always kept by the caller. a_target_others is the lowest of the lead and cruise targets.
     """
-    if self.autospeed_mode != AUTOSPEED_STOPS_ONLY or should_stop_e2e:
-      return a_target_e2e
-    weight = float(np.interp(a_target_e2e, AUTOSPEED_STOPS_ONLY_BLEND, [1.0, 0.0]))
-    return weight * a_target_e2e + (1.0 - weight) * ACCEL_MAX
+    highway = (self.autospeed_mode == AUTOSPEED_HIGHWAY and v_cruise > self.autospeed_highway_speed and
+               v_ego > self.autospeed_highway_speed - AUTOSPEED_HIGHWAY_EGO_MARGIN)
+    model_takes_over = a_target_e2e < AUTOSPEED_TAKEOVER_ACCEL or self.model_plans_slowdown(sm, v_ego)
+    target_weight = 0.0 if highway and not model_takes_over else 1.0
+    if target_weight >= self.autospeed_weight:
+      self.autospeed_weight = target_weight
+    else:
+      self.autospeed_weight = max(target_weight, self.autospeed_weight - DT_MDL / AUTOSPEED_RELEASE_TIME)
+    w = self.autospeed_weight
+    return w * a_target_e2e + (1.0 - w) * max(a_target_e2e, a_target_others)
+
+  def apply_cruise_tolerance(self, sm: messaging.SubMaster, v_cruise: float, v_ref: float) -> float:
+    """Let the cruise law drift around the set speed instead of pinning it.
+
+    Returns the speed the cruise law should aim for. Its target accel is (that speed - v_ref), so inside the band
+    the car holds its speed, plus part of the grade (gaining speed downhill, losing it uphill). Outside the band the
+    nearest band edge is the target, which keeps the law continuous at the edges.
+    """
+    tol = self.cruise_speed_tolerance
+    if tol <= 0.0:
+      return v_cruise
+    over, under = tol, tol * CRUISE_UNDER_TOLERANCE_FACTOR
+    if v_ref > v_cruise + over:
+      return v_cruise + over
+    if v_ref < v_cruise - under:
+      return v_cruise - under
+    orientation = sm['carControl'].orientationNED
+    pitch = orientation[1] if len(orientation) == 3 else 0.0
+    # downhill pitch is negative: allow some of gravity's pull, uphill lets the car slow a little
+    grade_accel = float(np.clip(-np.sin(pitch) * ACCELERATION_DUE_TO_GRAVITY * CRUISE_GRADE_FEEL,
+                                -CRUISE_GRADE_ACCEL_LIMIT, CRUISE_GRADE_ACCEL_LIMIT))
+    # keep the grade from pushing the car past the band edges
+    return float(np.clip(v_ref + grade_accel, v_cruise - under, v_cruise + over))
 
   # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
   @property
