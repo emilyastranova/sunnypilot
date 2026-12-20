@@ -5,9 +5,15 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
+import numpy as np
+
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
+from openpilot.common.params import Params
+from openpilot.common.realtime import DT_MDL
+from opendbc.car.interfaces import ACCEL_MAX
+from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
@@ -19,6 +25,15 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
+
+# AutospeedMode param values
+AUTOSPEED_FULL = 0        # stock 1.0: the driving model's speed choice always competes with cruise and lead
+AUTOSPEED_STOPS_ONLY = 1  # the model may only slow down: stops, and clear decelerations
+
+# In stops-only mode, the model's accel counts fully at or below the first value, and not at all above the second
+AUTOSPEED_STOPS_ONLY_BLEND = [-1.0, -0.4]  # m/s^2
+
+LEAD_STOP_DISTANCE_RANGE = (3.0, 8.0)  # m, radar distance to the lead when stopped behind it
 
 
 class NoCurveSpeed:
@@ -46,6 +61,28 @@ class LongitudinalPlannerSP:
     self.output_v_target = 0.
     self.output_a_target = 0.
     self.stop_hold = StopHold()
+
+    self.mpc = mpc
+    self.params = Params()
+    self.params_frame = 0
+    self.autospeed_mode = AUTOSPEED_FULL
+    self._read_long_tuning_params()
+
+  def _read_long_tuning_params(self) -> None:
+    self.autospeed_mode = self.params.get("AutospeedMode", return_default=True) or AUTOSPEED_FULL
+    stop_distance = self.params.get("LeadStopDistance", return_default=True)
+    self.mpc.stop_distance = float(np.clip(stop_distance, *LEAD_STOP_DISTANCE_RANGE))
+
+  def apply_autospeed_mode(self, a_target_e2e: float, should_stop_e2e: bool) -> float:
+    """In stops-only mode, keep the model from holding the car below the cruise or lead plan.
+
+    The model still decides stops (should_stop) and any clear deceleration, so red lights and stop signs
+    are handled as before; mild model slowdowns on an open road are dropped in favour of cruise and lead.
+    """
+    if self.autospeed_mode != AUTOSPEED_STOPS_ONLY or should_stop_e2e:
+      return a_target_e2e
+    weight = float(np.interp(a_target_e2e, AUTOSPEED_STOPS_ONLY_BLEND, [1.0, 0.0]))
+    return weight * a_target_e2e + (1.0 - weight) * ACCEL_MAX
 
   # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
   @property
@@ -93,6 +130,10 @@ class LongitudinalPlannerSP:
       self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
 
   def update(self, sm: messaging.SubMaster) -> None:
+    if self.params_frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
+      self._read_long_tuning_params()
+    self.params_frame += 1
+
     self._update_curve_speed()
 
     self.events_sp.clear()

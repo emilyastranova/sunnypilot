@@ -112,6 +112,21 @@ sections:
     - type: capability
       field: toyota_enhanced_bsm_available
       equals: true
+  - key: ToyotaQuickLaunch
+    widget: toggle
+    needs_onroad_cycle: true
+    title: Quick Launch (Hybrids)
+    description: Pull away from a stop sooner. Starts the gas request from zero instead of first unwinding the
+      standstill brake hold, which takes about 0.6 s. Only applies to hybrid and plug-in hybrid Toyotas.
+    enablement:
+    - $ref: '#/macros/not_engaged'
+    - $ref: '#/macros/longitudinal'
+    - type: param
+      key: ToyotaEnforceStockLongitudinal
+      equals: false
+    - type: capability
+      field: toyota_tss2
+      equals: true
   - key: ToyotaTSS2Smooth
     widget: toggle
     needs_onroad_cycle: true

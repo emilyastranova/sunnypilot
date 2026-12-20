@@ -128,6 +128,7 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "ToyotaStopAndGoHack",
     "ToyotaEnhancedBsm",
     "ToyotaTSS2Smooth",
+    "ToyotaQuickLaunch",
   ])
 
   return [{k: params.get(k, return_default=True)} for k in keys]
