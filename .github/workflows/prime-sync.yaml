@@ -1,0 +1,79 @@
+name: prime sync
+
+# Keeps prime on top of whatever sunnypilot's staging branch was built from, then builds prime-prebuilt.
+# Upstream staging is a prebuilt branch whose commit message names its source ("master commit: <sha>").
+# A failed run here means a patch no longer applies: rebase prime by hand onto that sha and push.
+
+on:
+  schedule:
+    - cron: '17 9 * * *'  # daily, 09:17 UTC
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: 'Build even if prime is already up to date'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: prime-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    env:
+      UPSTREAM: https://github.com/sunnypilot/sunnypilot.git
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: prime
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Find the source commit of upstream staging
+        id: target
+        run: |
+          git remote add upstream "$UPSTREAM"
+          git fetch -q --filter=blob:none upstream master
+          git fetch -q --depth=1 upstream staging
+          TARGET=$(git log -1 --format=%B FETCH_HEAD | sed -n 's/^master commit: \([0-9a-f]\{40\}\).*/\1/p')
+          [ -n "$TARGET" ] || { echo "::error::upstream staging has no 'master commit:' line"; exit 1; }
+          git merge-base --is-ancestor "$TARGET" upstream/master || { echo "::error::$TARGET is not on upstream master"; exit 1; }
+          BASE=$(git merge-base HEAD upstream/master)
+          echo "staging source: $TARGET"
+          echo "prime base:     $BASE"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+
+      - name: Rebase prime onto it
+        id: rebase
+        if: steps.target.outputs.target != steps.target.outputs.base
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rebase --onto "${{ steps.target.outputs.target }}" "${{ steps.target.outputs.base }}" prime
+          git log --oneline "${{ steps.target.outputs.target }}..prime"
+          echo "rebased=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check submodule patches still apply
+        run: |
+          git submodule update --init -q --filter=blob:none opendbc_repo
+          for p in patches/opendbc/*.patch; do
+            git -C opendbc_repo apply --check "$GITHUB_WORKSPACE/$p"
+            echo "ok: $p"
+          done
+
+      - name: Push and build
+        if: steps.rebase.outputs.rebased == 'true' || inputs.force_build
+        run: |
+          if [ "${{ steps.rebase.outputs.rebased }}" = "true" ]; then
+            git push --force-with-lease=prime:"${{ github.sha }}" origin prime
+          fi
+          # pushes made with GITHUB_TOKEN do not trigger workflows, so start the build explicitly
+          gh workflow run sunnypilot-build-prebuilt.yaml --ref prime

@@ -4,14 +4,14 @@ env:
   BUILD_DIR: "/data/openpilot"
   OUTPUT_DIR: ${{ github.workspace }}/output
   CI_DIR: ${{ github.workspace }}/release/ci
-  PUBLIC_REPO_URL: "https://github.com/sunnypilot/sunnypilot"
+  PUBLIC_REPO_URL: "https://github.com/${{ github.repository }}"
 
   # Runtime configuration
   SOURCE_BRANCH: "${{ github.head_ref || github.ref_name }}"
 
 on:
   push:
-    branches: [ master, master-dev ]
+    branches: [ master, master-dev, prime ]
     tags: [ 'release/*' ]
   pull_request_target:
     types: [ labeled ]
@@ -128,6 +128,13 @@ jobs:
           ref: ${{ env.SOURCE_BRANCH }}
           repository: ${{ github.event.pull_request.head.repo.fork && github.event.pull_request.head.repo.full_name || github.repository }}
       - run: ./lfs.py pull --exclude=''
+      - name: Apply submodule patches
+        run: |
+          # patches/<submodule>/*.patch carry fork changes to submodules without forking their pins
+          for p in patches/opendbc/*.patch; do
+            echo "applying $p"
+            git -C opendbc_repo apply --index --whitespace=nowarn "$GITHUB_WORKSPACE/$p"
+          done
 
       - name: Import the AGNOS system image this commit pins
         run: |
@@ -486,6 +493,8 @@ jobs:
       }}
     needs: [ build, prepare_strategy, prepare_chestnut, prepare_small_model, prepare_dm_model ]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     environment: ${{ needs.prepare_strategy.outputs.environment }}
     steps:
       - uses: actions/checkout@v4
@@ -522,6 +531,7 @@ jobs:
       - name: Publish to Public Repository
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIT_LFS_SKIP_PUSH: "1"
         run: |
           echo '${{ toJSON(needs.prepare_strategy.outputs) }}'
           ls -la ${{ env.OUTPUT_DIR }}
@@ -531,7 +541,7 @@ jobs:
             "${{ env.OUTPUT_DIR }}" \
             "${{ needs.prepare_strategy.outputs.new_branch }}" \
             "${{ needs.prepare_strategy.outputs.version }}" \
-            "https://x-access-token:${{github.token}}@github.com/sunnypilot/sunnypilot.git" \
+            "https://x-access-token:${{github.token}}@github.com/${{ github.repository }}.git" \
             "${{ needs.prepare_strategy.outputs.extra_version_identifier }}"
 
       - name: Tag ${{ needs.prepare_strategy.outputs.environment }}
@@ -556,6 +566,8 @@ jobs:
       }}
     needs: [ build, prepare_strategy, prepare_chestnut, prepare_small_model, prepare_dm_model ]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     environment: ${{ needs.prepare_strategy.outputs.environment }}
     steps:
       - uses: actions/checkout@v4
@@ -608,7 +620,7 @@ jobs:
             "${{ env.OUTPUT_DIR }}" \
             "$CHESTNUT_BRANCH" \
             "${{ needs.prepare_strategy.outputs.version }}" \
-            "https://x-access-token:${{github.token}}@github.com/sunnypilot/sunnypilot.git" \
+            "https://x-access-token:${{github.token}}@github.com/${{ github.repository }}.git" \
             "${{ needs.prepare_strategy.outputs.extra_version_identifier }}"
 
   notify:
@@ -624,6 +636,7 @@ jobs:
     if: ${{ (always() && !cancelled() && !failure())
       && needs.publish.result == 'success'
       && (!contains(github.event_name, 'pull_request') || (github.event.action == 'labeled' && github.event.label.name == 'prebuilt'))
+      && vars.DEV_FEEDBACK_NOTIFICATION_BRANCHES_V2 != ''
       && (fromJSON(vars.DEV_FEEDBACK_NOTIFICATION_BRANCHES_V2)[github.head_ref || github.ref_name] != null) }}
     steps:
       - uses: actions/checkout@v4
