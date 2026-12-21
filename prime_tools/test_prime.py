@@ -69,7 +69,15 @@ def stop_run(stop_distance, v0=15.6, lead_x=90.0):
 g6, b6 = stop_run(STOP_DISTANCE); g4, b4 = stop_run(4.0); g35, b35 = stop_run(3.5)
 print(f"from 35 mph: stock stop {g6:.2f} m (braking from {b6:.1f} m) | 4.0: {g4:.2f} m (from {b4:.1f} m) | 3.5: {g35:.2f} m (from {b35:.1f} m)")
 assert g35 < g4 < g6 and g35 > 3.2 and abs(b4 - b6) < 1.0 and abs(b35 - b6) < 1.0, "braking must start where stock does"
-print("ALL OK")
+# ---------- 7. Follow distance ----------
+o = types.SimpleNamespace(mpc=types.SimpleNamespace(stop_distance=6.0, follow_time=None))
+vals = {"CustomFollowDistance": True, "FollowDistance": 1.0}
+o.params = types.SimpleNamespace(get=lambda k, return_default=False: {"AutospeedMode": 0, "AutospeedHighwaySpeed": 35.0, "LeadStopDistance": 6.0, "CruiseSpeedTolerance": 0.0, "FollowDistance": vals["FollowDistance"]}[k],
+                                 get_bool=lambda k: vals.get(k, False))
+SP._read_long_tuning_params(o); assert o.mpc.follow_time == 1.25, "floored at Aggressive"
+vals["FollowDistance"] = 1.6; SP._read_long_tuning_params(o); assert o.mpc.follow_time == 1.6
+vals["CustomFollowDistance"] = False; SP._read_long_tuning_params(o); assert o.mpc.follow_time is None
+print("follow distance ok: floored at 1.25 s, off keeps the personality")
 
 # ---------- 4. Smooth final stop ----------
 def sm_lead(present=False, d=0.0):
@@ -89,12 +97,13 @@ print(f"smooth final stop ok: -1.0 at 1 m/s eases to {eased:.2f}; urgent, close-
 # ---------- 5. Coast into stops ----------
 o = types.SimpleNamespace(coast_to_stops=True, coasting=False)
 c = lambda sm, v: SP.coast_candidate(o, sm, v)
-assert c(fake_sm([15, 9, 3, 0.5]), 15.0) == lpsp.COAST_ACCEL
+coast35 = c(fake_sm([15, 9, 3, 0.5]), 15.6); assert -0.65 < coast35 < -0.55, coast35
+assert c(fake_sm([30, 9, 0]), 29.0) < c(fake_sm([8, 3, 0]), 8.0) < 0, 'lift-off decel grows with speed'
 assert c(fake_sm([15, 14, 13]), 15.0) is None
 assert c(fake_sm([4, 1, 0]), 4.0) is None
-assert c(fake_sm([15, 15], should_stop=True), 15.0) == lpsp.COAST_ACCEL
+assert c(fake_sm([15, 15], should_stop=True), 15.0) is not None
 o.coast_to_stops = False; assert c(fake_sm([15, 3, 0]), 15.0) is None
-print("coast into stops ok")
+print(f"coast into stops ok: {coast35:.2f} m/s^2 at 35 mph")
 
 # ---------- 6. Stopping ramp while rolling ----------
 from openpilot.common.params import Params

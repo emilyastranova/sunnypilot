@@ -5,7 +5,7 @@ from openpilot.tools.lib.logreader import LogReader
 from openpilot.common.params import Params
 
 MODE = int(sys.argv[2]); EXTRA = (sys.argv[3] == "1") if len(sys.argv) > 3 else False
-OVERRIDES = {"AutospeedMode": MODE, "AutospeedHighwaySpeed": 35.0, "LeadStopDistance": 4.0, "CruiseSpeedTolerance": 2.0, "SmoothFinalStop": EXTRA, "CoastToStops": EXTRA}
+OVERRIDES = {"AutospeedMode": MODE, "AutospeedHighwaySpeed": 35.0, "LeadStopDistance": 4.0, "CruiseSpeedTolerance": 2.0, "SmoothFinalStop": EXTRA, "CoastToStops": EXTRA, "CustomFollowDistance": EXTRA, "FollowDistance": 1.25}
 _orig_get = Params.get
 def fake_get(self, key, *a, **k):
   key_s = key.decode() if isinstance(key, bytes) else key

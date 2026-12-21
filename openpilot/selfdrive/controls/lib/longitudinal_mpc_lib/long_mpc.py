@@ -226,6 +226,8 @@ class LongitudinalMpc:
     self.source = LongitudinalPlanSource.cruise
     # STOP_DISTANCE is compiled into the solver; shifting the obstacle by the difference has the same effect
     self.stop_distance = STOP_DISTANCE
+    # follow time in seconds that replaces the personality's when set (FollowDistance), None keeps stock
+    self.follow_time = None
 
   def reset(self):
     self.solver.reset()
@@ -337,7 +339,7 @@ class LongitudinalMpc:
     return radar_xv
 
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
-    t_follow = get_T_FOLLOW(personality)
+    t_follow = self.follow_time if self.follow_time is not None else get_T_FOLLOW(personality)
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
     lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)

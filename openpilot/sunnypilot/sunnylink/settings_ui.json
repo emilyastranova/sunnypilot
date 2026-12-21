@@ -615,6 +615,43 @@
               ]
             },
             {
+              "key": "CustomFollowDistance",
+              "widget": "toggle",
+              "title": "Custom Follow Distance",
+              "description": "Use your own following time instead of the Driving Personality's (Standard and Relaxed use 1.45 s, Aggressive 1.25 s). The personality still sets how firm gas and braking are.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "FollowDistance",
+              "widget": "option",
+              "title": "Follow Distance",
+              "description": "Seconds of gap to keep behind the car ahead, plus a fixed buffer, so the actual gap is a little longer, especially at low speed. 1.25 s, the shortest, matches the Aggressive personality; shorter gaps leave less room when the car ahead brakes hard.",
+              "min": 1.25,
+              "max": 2.0,
+              "step": 0.05,
+              "unit": "s",
+              "visibility": [
+                {
+                  "type": "param",
+                  "key": "CustomFollowDistance",
+                  "equals": true
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "AutospeedMode",
               "widget": "multiple_button",
               "title": "Autospeed Mode",
@@ -695,7 +732,7 @@
               "key": "CoastToStops",
               "widget": "toggle",
               "title": "Coast Into Stops",
-              "description": "When the driving model sees a stop coming (red light, stop sign, stopped traffic), start slowing at a gentle lift-off rate before it brakes, so stops begin earlier and need less braking at the end.",
+              "description": "When the driving model sees a stop coming (red light, stop sign, stopped traffic), start slowing at about the rate the car slows when you lift off the gas (measured on a RAV4 Prime) before it brakes, so stops begin earlier and need less braking at the end.",
               "enablement": [
                 {
                   "type": "capability",

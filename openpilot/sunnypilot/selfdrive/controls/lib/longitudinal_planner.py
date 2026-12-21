@@ -49,8 +49,15 @@ FINAL_STOP_LEAD_MARGIN = 0.8          # use the limit only if stopping behind th
 FINAL_STOP_URGENT = -1.5              # m/s^2: a firmer request is urgent (pedestrian, cut-in) and is never eased
 
 # CoastToStops: when the model's plan shows a stop ahead, start slowing at a lift-off rate before it brakes.
-# Lift-off regen on a RAV4 Prime measured about -0.6 m/s^2 from 10 to 60 mph; coast a little gentler than that.
-COAST_ACCEL = -0.5            # m/s^2
+# The rate follows the car's own lift-off decel, measured on a RAV4 Prime from 12 h of driving with no pedals
+# (grade corrected), a little gentler so it still reads as letting off rather than braking.
+COAST_SPEEDS_MPH = [15., 25., 35., 45., 55., 65., 75.]
+COAST_LIFTOFF_DECEL = [-0.61, -0.66, -0.71, -0.72, -0.76, -0.78, -0.79]  # m/s^2
+COAST_FRACTION = 0.85
+
+# s: custom follow time. The floor is stock Aggressive: in simulation, a lead braking at -3 m/s^2 from 60 mph left
+# 0.2 m at 1.25 s and collided at 1.1 s, against 3.6 m at stock Standard.
+FOLLOW_DISTANCE_RANGE = (1.25, 2.0)
 COAST_PLAN_STOP_SPEED = 2.0   # m/s: the plan counts as a stop ahead when it falls below this
 COAST_MIN_SPEED = 5.0         # m/s: below this the stop itself is close, leave it to the planner
 CRUISE_SPEED_TOLERANCE_RANGE = (0.0, 5.0)  # mph
@@ -107,6 +114,11 @@ class LongitudinalPlannerSP:
     self.cruise_speed_tolerance = float(np.clip(tolerance, *CRUISE_SPEED_TOLERANCE_RANGE)) * CV.MPH_TO_MS
     self.smooth_final_stop = self.params.get_bool("SmoothFinalStop")
     self.coast_to_stops = self.params.get_bool("CoastToStops")
+    if self.params.get_bool("CustomFollowDistance"):
+      follow = self.params.get("FollowDistance", return_default=True)
+      self.mpc.follow_time = float(np.clip(follow, *FOLLOW_DISTANCE_RANGE))
+    else:
+      self.mpc.follow_time = None
 
   def coast_candidate(self, sm: messaging.SubMaster, v_ego: float) -> float | None:
     """CoastToStops: a lift-off decel to add to the planner's candidates while the model plans a stop ahead."""
@@ -119,7 +131,7 @@ class LongitudinalPlannerSP:
     if not stop_ahead:
       return None
     self.coasting = True
-    return COAST_ACCEL
+    return COAST_FRACTION * float(np.interp(v_ego * CV.MS_TO_MPH, COAST_SPEEDS_MPH, COAST_LIFTOFF_DECEL))
 
   def apply_smooth_final_stop(self, sm: messaging.SubMaster, v_ego: float, a_target: float) -> float:
     """SmoothFinalStop: ease braking in the last few mph when there is room to stop."""
