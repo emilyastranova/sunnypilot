@@ -679,6 +679,32 @@
               ]
             },
             {
+              "key": "SmoothFinalStop",
+              "widget": "toggle",
+              "title": "Smooth Final Stop",
+              "description": "Ease off the brake in the last few mph of a stop, like a driver releasing the pedal, and build up the standstill hold only once the car has stopped. Firm or urgent braking is never eased, and it is skipped when a car ahead leaves too little room. The hold change applies from the next drive.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "CoastToStops",
+              "widget": "toggle",
+              "title": "Coast Into Stops",
+              "description": "When the driving model sees a stop coming (red light, stop sign, stopped traffic), start slowing at a gentle lift-off rate before it brakes, so stops begin earlier and need less braking at the end.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "CruiseSpeedTolerance",
               "widget": "option",
               "title": "Cruise Speed Tolerance",

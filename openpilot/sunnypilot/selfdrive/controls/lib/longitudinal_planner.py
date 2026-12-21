@@ -40,6 +40,19 @@ AUTOSPEED_HIGHWAY_EGO_MARGIN = 5.0 * CV.MPH_TO_MS  # also require the car itself
 AUTOSPEED_HIGHWAY_SPEED_RANGE = (25.0, 80.0)  # mph
 
 LEAD_STOP_DISTANCE_RANGE = (3.0, 8.0)  # m, radar distance to the lead when stopped behind it
+
+# SmoothFinalStop: in the last few mph, limit braking so the car eases into the stop like a driver releasing the
+# brake, as long as there is room to stop behind a lead
+FINAL_STOP_SPEEDS = [0.3, 3.0]        # m/s
+FINAL_STOP_MAX_BRAKE = [-0.45, -1.2]  # m/s^2 braking limit at those speeds
+FINAL_STOP_LEAD_MARGIN = 0.8          # use the limit only if stopping behind the lead needs under 80% of it
+FINAL_STOP_URGENT = -1.5              # m/s^2: a firmer request is urgent (pedestrian, cut-in) and is never eased
+
+# CoastToStops: when the model's plan shows a stop ahead, start slowing at a lift-off rate before it brakes.
+# Lift-off regen on a RAV4 Prime measured about -0.6 m/s^2 from 10 to 60 mph; coast a little gentler than that.
+COAST_ACCEL = -0.5            # m/s^2
+COAST_PLAN_STOP_SPEED = 2.0   # m/s: the plan counts as a stop ahead when it falls below this
+COAST_MIN_SPEED = 5.0         # m/s: below this the stop itself is close, leave it to the planner
 CRUISE_SPEED_TOLERANCE_RANGE = (0.0, 5.0)  # mph
 CRUISE_UNDER_TOLERANCE_FACTOR = 0.5  # drift under the set speed (uphill) by half the tolerance
 CRUISE_GRADE_FEEL = 0.4  # inside the tolerance band, let this fraction of the grade act on the car
@@ -79,6 +92,9 @@ class LongitudinalPlannerSP:
     self.autospeed_highway_speed = 35.0 * CV.MPH_TO_MS
     self.cruise_speed_tolerance = 0.0
     self.autospeed_weight = 1.0  # 1: the model's accel competes as in stock, 0: it cannot hold the car back
+    self.smooth_final_stop = False
+    self.coast_to_stops = False
+    self.coasting = False
     self._read_long_tuning_params()
 
   def _read_long_tuning_params(self) -> None:
@@ -89,6 +105,34 @@ class LongitudinalPlannerSP:
     self.mpc.stop_distance = float(np.clip(stop_distance, *LEAD_STOP_DISTANCE_RANGE))
     tolerance = self.params.get("CruiseSpeedTolerance", return_default=True)
     self.cruise_speed_tolerance = float(np.clip(tolerance, *CRUISE_SPEED_TOLERANCE_RANGE)) * CV.MPH_TO_MS
+    self.smooth_final_stop = self.params.get_bool("SmoothFinalStop")
+    self.coast_to_stops = self.params.get_bool("CoastToStops")
+
+  def coast_candidate(self, sm: messaging.SubMaster, v_ego: float) -> float | None:
+    """CoastToStops: a lift-off decel to add to the planner's candidates while the model plans a stop ahead."""
+    self.coasting = False
+    if not self.coast_to_stops or v_ego < COAST_MIN_SPEED:
+      return None
+    model = sm['modelV2']
+    planned_speeds = model.velocity.x
+    stop_ahead = model.action.shouldStop or (len(planned_speeds) and min(planned_speeds) < COAST_PLAN_STOP_SPEED)
+    if not stop_ahead:
+      return None
+    self.coasting = True
+    return COAST_ACCEL
+
+  def apply_smooth_final_stop(self, sm: messaging.SubMaster, v_ego: float, a_target: float) -> float:
+    """SmoothFinalStop: ease braking in the last few mph when there is room to stop."""
+    if not self.smooth_final_stop or a_target >= 0.0 or a_target < FINAL_STOP_URGENT or v_ego > FINAL_STOP_SPEEDS[-1]:
+      return a_target
+    max_brake = float(np.interp(v_ego, FINAL_STOP_SPEEDS, FINAL_STOP_MAX_BRAKE))
+    lead = sm['radarState'].leadOne
+    if lead.present:
+      room = lead.dRel - self.mpc.stop_distance
+      needed = v_ego ** 2 / (2.0 * max(room, 0.1))
+      if needed > FINAL_STOP_LEAD_MARGIN * -max_brake:
+        return a_target
+    return max(a_target, max_brake)
 
   def model_plans_slowdown(self, sm: messaging.SubMaster, v_ego: float) -> bool:
     model = sm['modelV2']

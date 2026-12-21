@@ -1,5 +1,6 @@
 import numpy as np
 from opendbc.car.structs import car
+from openpilot.common.params import Params
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
@@ -39,6 +40,9 @@ def long_control_state_trans(CP_SP, active, long_control_state,
 
   return long_control_state
 
+STOPPING_RAMP_ROLLING = 0.3  # m/s^3: stopping hold ramp while the car still rolls, with SmoothFinalStop
+
+
 class LongControl:
   def __init__(self, CP, CP_SP):
     self.CP = CP
@@ -47,6 +51,8 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    # SmoothFinalStop: ramp the stopping hold gently while still rolling, so it does not jolt the last centimeters
+    self.smooth_final_stop = Params().get_bool("SmoothFinalStop")
 
   def reset(self):
     self.pid.reset()
@@ -68,7 +74,9 @@ class LongControl:
       if output_accel > self.CP.stopAccel:
         output_accel = min(output_accel, 0.0)
         # TODO: can we just go straight to stopAccel?
-        output_accel -= 1.0 * DT_CTRL  # m/s^2/s while trying to stop
+        rolling = not CS.standstill
+        ramp_rate = STOPPING_RAMP_ROLLING if self.smooth_final_stop and rolling else 1.0
+        output_accel -= ramp_rate * DT_CTRL  # m/s^2/s while trying to stop
       self.reset()
 
     else:  # LongCtrlState.pid

@@ -4,12 +4,15 @@ import openpilot.cereal.messaging as messaging
 from openpilot.tools.lib.logreader import LogReader
 from openpilot.common.params import Params
 
-MODE = int(sys.argv[2]); OVERRIDES = {"AutospeedMode": MODE, "AutospeedHighwaySpeed": 35.0, "LeadStopDistance": 4.0, "CruiseSpeedTolerance": 0.0}
+MODE = int(sys.argv[2]); EXTRA = (sys.argv[3] == "1") if len(sys.argv) > 3 else False
+OVERRIDES = {"AutospeedMode": MODE, "AutospeedHighwaySpeed": 35.0, "LeadStopDistance": 4.0, "CruiseSpeedTolerance": 2.0, "SmoothFinalStop": EXTRA, "CoastToStops": EXTRA}
 _orig_get = Params.get
 def fake_get(self, key, *a, **k):
   key_s = key.decode() if isinstance(key, bytes) else key
   return OVERRIDES[key_s] if key_s in OVERRIDES else _orig_get(self, key, *a, **k)
 Params.get = fake_get
+_orig_get_bool = Params.get_bool
+Params.get_bool = lambda self, key, *a, **k: OVERRIDES[key] if key in OVERRIDES else _orig_get_bool(self, key, *a, **k)
 
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 
@@ -42,4 +45,4 @@ for sp in segs:
       planner.update(sm)
       t = (m.logMonoTime - t0) / 1e9
       cc = sm.msgs.get('carControl')
-      print(f"{t:.2f} {int(cc.longActive) if cc else 0} {sm['carState'].vEgo*2.237:.1f} {cc.hudControl.setSpeed*2.237 if cc else 0:.0f} {m.modelV2.action.desiredAcceleration:.2f} {planner.output_a_target:.2f} {str(planner.mpc.source)[:6]} {int(planner.output_should_stop)} {planner.autospeed_weight:.2f}")
+      print(f"{t:.2f} {int(cc.longActive) if cc else 0} {sm['carState'].vEgo*2.237:.1f} {cc.hudControl.setSpeed*2.237 if cc else 0:.0f} {m.modelV2.action.desiredAcceleration:.2f} {planner.output_a_target:.2f} {str(planner.mpc.source)[:6]} {int(planner.output_should_stop)} {planner.autospeed_weight:.2f} {int(getattr(planner, 'coasting', False))}")

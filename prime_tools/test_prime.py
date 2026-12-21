@@ -1,5 +1,6 @@
 """Offline checks for prime tuning v2. Run inside a copy of the device install."""
 import types, numpy as np
+from unittest import mock
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.selfdrive.controls.lib import longitudinal_planner as lpsp
@@ -68,4 +69,46 @@ def stop_run(stop_distance, v0=15.6, lead_x=90.0):
 g6, b6 = stop_run(STOP_DISTANCE); g4, b4 = stop_run(4.0); g35, b35 = stop_run(3.5)
 print(f"from 35 mph: stock stop {g6:.2f} m (braking from {b6:.1f} m) | 4.0: {g4:.2f} m (from {b4:.1f} m) | 3.5: {g35:.2f} m (from {b35:.1f} m)")
 assert g35 < g4 < g6 and g35 > 3.2 and abs(b4 - b6) < 1.0 and abs(b35 - b6) < 1.0, "braking must start where stock does"
+print("ALL OK")
+
+# ---------- 4. Smooth final stop ----------
+def sm_lead(present=False, d=0.0):
+  sm = fake_sm([])
+  sm['radarState'] = types.SimpleNamespace(leadOne=types.SimpleNamespace(present=present, dRel=d))
+  return sm
+o = types.SimpleNamespace(smooth_final_stop=True, mpc=types.SimpleNamespace(stop_distance=4.0))
+f = lambda sm, v, a: SP.apply_smooth_final_stop(o, sm, v, a)
+eased = f(sm_lead(), 1.0, -1.0); assert -1.0 < eased < -0.45, eased
+assert f(sm_lead(), 1.0, -2.0) == -2.0, "urgent braking untouched"
+assert f(sm_lead(), 5.0, -1.0) == -1.0, "only in the last few mph"
+assert f(sm_lead(True, 4.3), 1.5, -1.0) == -1.0, "no easing without room behind a lead"
+assert f(sm_lead(True, 12.0), 1.5, -1.0) > -1.0, "eases with room behind a lead"
+o.smooth_final_stop = False; assert f(sm_lead(), 1.0, -1.0) == -1.0
+print(f"smooth final stop ok: -1.0 at 1 m/s eases to {eased:.2f}; urgent, close-lead and higher-speed braking untouched")
+
+# ---------- 5. Coast into stops ----------
+o = types.SimpleNamespace(coast_to_stops=True, coasting=False)
+c = lambda sm, v: SP.coast_candidate(o, sm, v)
+assert c(fake_sm([15, 9, 3, 0.5]), 15.0) == lpsp.COAST_ACCEL
+assert c(fake_sm([15, 14, 13]), 15.0) is None
+assert c(fake_sm([4, 1, 0]), 4.0) is None
+assert c(fake_sm([15, 15], should_stop=True), 15.0) == lpsp.COAST_ACCEL
+o.coast_to_stops = False; assert c(fake_sm([15, 3, 0]), 15.0) is None
+print("coast into stops ok")
+
+# ---------- 6. Stopping ramp while rolling ----------
+from openpilot.common.params import Params
+from openpilot.selfdrive.controls.lib import longcontrol as lcm
+from opendbc.car import structs as cs_structs
+for smooth in (False, True):
+  with mock.patch.object(Params, 'get_bool', lambda self, k, *a, **kw: smooth if k == "SmoothFinalStop" else False):
+    CP = cs_structs.CarParams(); CP.stopAccel = -2.0; CP.longitudinalTuning.kiBP = [0.]; CP.longitudinalTuning.kiV = [0.]
+    lc = lcm.LongControl(CP, cs_structs.CarParamsSP())
+  CS = types.SimpleNamespace(aEgo=-0.5, vEgo=0.2, standstill=False, brakePressed=False, cruiseState=types.SimpleNamespace(standstill=False))
+  out = [lc.update(True, CS, -0.5, False, (-3.5, 2.0))]
+  for _ in range(50): out.append(lc.update(True, CS, -0.5, True, (-3.5, 2.0)))  # 0.5 s rolling in stopping
+  CS.standstill = True
+  for _ in range(200): out.append(lc.update(True, CS, -0.5, True, (-3.5, 2.0)))
+  print(f"smooth={smooth}: accel after 0.5 s rolling {out[50]:.2f}, after stopping 2 s {out[-1]:.2f}")
+  assert abs(out[-1] + 2.0) < 1e-6 and (out[50] > -0.7 if smooth else out[50] < -0.95)
 print("ALL OK")

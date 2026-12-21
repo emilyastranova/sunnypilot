@@ -11,9 +11,11 @@ which is the branch the device installs.
 | `AutospeedHighwaySpeed` | Cruise | 25-80 mph, default 35 | Threshold for Highway mode |
 | `LeadStopDistance` | Cruise | 3.0-8.0 m, default 6.0 | Radar distance kept to a stopped lead car. Fades in below 45 mph and applies fully below 17 mph, so braking starts within ~1 m of where stock starts |
 | `CruiseSpeedTolerance` | Cruise | 0-5 mph, default 0 | Lets speed drift up to this much over the set speed and half as much under, with part of the grade acting on the car inside that band |
+| `SmoothFinalStop` | Cruise | on/off | Below 7 mph, eases braking toward -0.45 m/s^2 when there is room (urgent braking and close leads untouched), and ramps the standstill hold at 0.3 m/s^3 while still rolling |
+| `CoastToStops` | Cruise | on/off | When the model plans a stop ahead (plan under 2 m/s or shouldStop) above 11 mph, adds a -0.5 m/s^2 lift-off candidate so slowing starts before the model brakes |
 | `ToyotaQuickLaunch` | Vehicle > Toyota | on/off | Hybrids: start the gas request at zero when pulling away instead of first unwinding the standstill brake hold |
 
-Everything except `ToyotaQuickLaunch` takes effect within 3 s. `ToyotaQuickLaunch` takes effect on the next drive.
+Everything takes effect within 3 s, except `ToyotaQuickLaunch` and the standstill-hold part of `SmoothFinalStop`, which take effect on the next drive.
 
 ## Testing
 
@@ -22,7 +24,7 @@ Run these on the device against a copy of the install, with the changed files co
 
 - `test_prime.py`: unit checks for Autospeed, cruise tolerance and stop distance.
 - `test_quick_launch.py`: the Toyota launch timing.
-- `replay_planner.py <route> <mode>`: runs a drive's rlogs back through the planner, so two modes can be compared
+- `replay_planner.py <route> <mode> [extras 0/1]`: runs a drive's rlogs back through the planner, so two modes can be compared
   frame by frame. Use it before shipping any planner change.
 
 ## Layout
