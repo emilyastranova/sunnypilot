@@ -1,0 +1,348 @@
+# Page: cruise
+# Edit this file. Run compile_settings_ui.py to emit settings_ui.json.
+id: cruise
+label: Cruise
+icon: cruise_control
+order: 2
+remote_configurable: true
+description: Longitudinal control, speed limits, and cruise behavior
+sections:
+- id: core_cruise_features
+  title: ''
+  description: ''
+  items:
+  - key: DisengageOnAccelerator
+    widget: toggle
+    title: Disengage Cruise on Accelerator Pedal
+    description: When enabled, pressing the accelerator pedal will disengage longitudinal control.
+  - key: LongitudinalPersonality
+    widget: multiple_button
+    title: Driving Personality
+    description: Standard is recommended. Aggressive follows closer, with firmer gas and braking. Relaxed follows at the
+      same distance as Standard, with gentler acceleration. On supported cars, you can cycle through these personalities
+      with your steering wheel distance button.
+    options:
+    - value: 0
+      label: Aggressive
+    - value: 1
+      label: Standard
+    - value: 2
+      label: Relaxed
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: CustomFollowDistance
+    widget: toggle
+    title: Custom Follow Distance
+    description: Use your own following time instead of the Driving Personality's (Standard and Relaxed use 1.45 s,
+      Aggressive 1.25 s). The personality still sets how firm gas and braking are.
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: FollowDistance
+    widget: option
+    title: Follow Distance
+    description: Seconds of gap to keep behind the car ahead, plus a fixed buffer, so the actual gap is a little
+      longer, especially at low speed. 1.25 s, the shortest, matches the Aggressive personality; shorter gaps leave
+      less room when the car ahead brakes hard.
+    min: 1.25
+    max: 2.0
+    step: 0.05
+    unit: s
+    visibility:
+    - type: param
+      key: CustomFollowDistance
+      equals: true
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: AutospeedMode
+    widget: multiple_button
+    title: Autospeed Mode
+    description: 'Full: the driving model picks the speed (stock 1.0), and can hold you below your set speed on roads
+      it thinks are slow. Highway: when your set speed is above the Highway Speed below, cruise holds your set speed,
+      and the model takes over as soon as its plan shows a real slowdown ahead (stop, roundabout, sharp speed drop).
+      Below that set speed it behaves like Full. Experimental: watch the road and be ready to brake.'
+    options:
+    - value: 0
+      label: Full
+    - value: 1
+      label: Highway
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: AutospeedHighwaySpeed
+    widget: option
+    title: Autospeed Highway Speed
+    description: In Highway mode, set speeds above this keep your set speed on open road. At or below it, the model
+      chooses the speed as in Full.
+    min: 25.0
+    max: 80.0
+    step: 5.0
+    unit: mph
+    visibility:
+    - type: param
+      key: AutospeedMode
+      equals: 1
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: LeadStopDistance
+    widget: option
+    title: Stop Distance Behind Lead
+    description: 'Radar distance to keep to a stopped car ahead. Stock is 6.0 m. The bumper-to-bumper gap is about
+      half a meter less. Fades in below 45 mph and applies fully below 17 mph, so braking starts about where it does
+      in stock.'
+    min: 3.0
+    max: 8.0
+    step: 0.25
+    unit: m
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: SmoothFinalStop
+    widget: toggle
+    title: Smooth Final Stop
+    description: Ease off the brake in the last few mph of a stop, like a driver releasing the pedal, and build up
+      the standstill hold only once the car has stopped. Firm or urgent braking is never eased, and it is skipped
+      when a car ahead leaves too little room. The hold change applies from the next drive.
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: CoastToStops
+    widget: toggle
+    title: Coast Into Stops
+    description: When the driving model sees a stop coming (red light, stop sign, stopped traffic), start slowing at
+      about the rate the car slows when you lift off the gas (measured on a RAV4 Prime) before it brakes, so stops
+      begin earlier and need less braking at the end.
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: CruiseSpeedTolerance
+    widget: option
+    title: Cruise Speed Tolerance
+    description: How far speed may drift from your set speed before cruise corrects it, letting the car pick up a
+      little speed downhill and lose a little uphill instead of holding the set speed exactly. It drifts up to this
+      much over and half as much under. 0 is stock.
+    min: 0.0
+    max: 5.0
+    step: 0.5
+    unit: mph
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: IntelligentCruiseButtonManagement
+    widget: toggle
+    title: Intelligent Cruise Button Management (ICBM) (Alpha)
+    visibility:
+    - type: capability
+      field: icbm_available
+      equals: true
+    enablement:
+    - $ref: '#/macros/offroad'
+    - type: not
+      condition:
+        type: capability
+        field: has_longitudinal_control
+        equals: true
+- id: custom_acc_increments
+  title: Custom ACC Speed Intervals
+  description: ''
+  enablement:
+  - $ref: '#/macros/offroad'
+  - type: any
+    conditions:
+    - type: all
+      conditions:
+      - type: capability
+        field: has_longitudinal_control
+        equals: true
+      - type: not
+        condition:
+          type: capability
+          field: pcm_cruise
+          equals: true
+    - type: capability
+      field: has_icbm
+      equals: true
+  items:
+  - key: CustomAccIncrementsEnabled
+    widget: toggle
+    title: Enable Custom ACC Speed Intervals
+    enablement:
+    - $ref: '#/macros/offroad'
+    - type: any
+      conditions:
+      - type: all
+        conditions:
+        - type: capability
+          field: has_longitudinal_control
+          equals: true
+        - type: not
+          condition:
+            type: capability
+            field: pcm_cruise
+            equals: true
+      - type: capability
+        field: has_icbm
+        equals: true
+  sub_panels:
+  - id: custom_acc_intervals
+    label: Custom ACC Speed Intervals Settings
+    trigger_key: CustomAccIncrementsEnabled
+    trigger_condition:
+      type: param
+      key: CustomAccIncrementsEnabled
+      equals: true
+    items:
+    - key: CustomAccShortPressIncrement
+      widget: option
+      title: Short Press Increment
+      min: 1
+      max: 10
+      step: 1
+      enablement:
+      - type: param
+        key: CustomAccIncrementsEnabled
+        equals: true
+    - key: CustomAccLongPressIncrement
+      widget: option
+      title: Long Press Increment
+      min: 1
+      max: 10
+      step: 1
+      enablement:
+      - type: param
+        key: CustomAccIncrementsEnabled
+        equals: true
+- id: speed_limits
+  title: Speed Limits
+  description: Speed limit detection and offset behavior
+  items: []
+  sub_panels:
+  - id: speed_limit_settings
+    label: Speed Limit Settings
+    trigger_key: SpeedLimitMode
+    items:
+    - key: SpeedLimitMode
+      widget: multiple_button
+      title: Speed Limit Assist Mode
+      options:
+      - value: 0
+        label: 'Off'
+      - value: 1
+        label: Information
+      - value: 2
+        label: Warning
+      - value: 3
+        label: Assist
+        enablement:
+        - type: any
+          conditions:
+          - type: capability
+            field: has_longitudinal_control
+            equals: true
+          - type: capability
+            field: has_icbm
+            equals: true
+        - type: not
+          condition:
+            type: capability
+            field: brand
+            equals: rivian
+        - type: not
+          condition:
+            type: all
+            conditions:
+            - type: capability
+              field: brand
+              equals: tesla
+            - type: capability
+              field: is_sp_release
+              equals: true
+    - key: SpeedLimitPolicy
+      widget: multiple_button
+      title: Speed Limit Source
+      options:
+      - value: 0
+        label: Car State Only
+      - value: 1
+        label: Map Data Only
+      - value: 2
+        label: Car State Priority
+      - value: 3
+        label: Map Data Priority
+      - value: 4
+        label: Combined
+    - key: SpeedLimitOffsetType
+      widget: multiple_button
+      title: Speed Limit Offset Type
+      options:
+      - value: 0
+        label: 'Off'
+      - value: 1
+        label: Fixed
+      - value: 2
+        label: Percentage
+    - key: SpeedLimitValueOffset
+      widget: option
+      title: Speed Limit Offset Value
+      min: -30
+      max: 30
+      step: 1
+      unit:
+        metric: km/h
+        imperial: mph
+      visibility:
+      - type: param_compare
+        key: SpeedLimitOffsetType
+        op: '>'
+        value: 0
+- id: smart_cruise
+  title: Smart Cruise Control
+  description: ''
+  enablement:
+  - type: any
+    conditions:
+    - type: capability
+      field: has_longitudinal_control
+      equals: true
+    - type: capability
+      field: has_icbm
+      equals: true
+  items:
+  - key: SmartCruiseControlVision
+    widget: toggle
+    title: Vision
+    description: Use vision path predictions to estimate the appropriate speed to drive through turns ahead.
+    visibility:
+    - type: any
+      conditions:
+      - type: capability
+        field: has_longitudinal_control
+        equals: true
+      - type: capability
+        field: has_icbm
+        equals: true
+    enablement:
+    - type: any
+      conditions:
+      - type: capability
+        field: has_longitudinal_control
+        equals: true
+      - type: capability
+        field: has_icbm
+        equals: true
+  - key: SmartCruiseControlMap
+    widget: toggle
+    title: Map
+    description: Use map data to estimate the appropriate speed to drive through turns ahead.
+    visibility:
+    - type: any
+      conditions:
+      - type: capability
+        field: has_longitudinal_control
+        equals: true
+      - type: capability
+        field: has_icbm
+        equals: true
+    enablement:
+    - type: any
+      conditions:
+      - type: capability
+        field: has_longitudinal_control
+        equals: true
+      - type: capability
+        field: has_icbm
+        equals: true

@@ -1,0 +1,77 @@
+From ad4befbc6de590af187ca8b0009ea1557ae45071 Mon Sep 17 00:00:00 2001
+From: emilyastranova <emily@astralabs.dev>
+Date: Sun, 20 Dec 2026 15:05:18 -0700
+Subject: [PATCH] Toyota: quick launch for hybrids
+
+Add a ToyotaQuickLaunch toggle (ToyotaFlagsSP.QUICK_LAUNCH). When pulling away
+from a stop, start the PCM accel rate limit from zero instead of unwinding the
+-2.0 m/s^2 standstill hold first, which delays the first gas request by ~0.5 s.
+Only set for hybrids with openpilot longitudinal, whose powertrain responds fast.
+---
+ opendbc/car/toyota/carcontroller.py     | 7 +++++++
+ opendbc/sunnypilot/car/interfaces.py    | 5 +++++
+ opendbc/sunnypilot/car/toyota/values.py | 1 +
+ 3 files changed, 13 insertions(+)
+
+diff --git a/opendbc/car/toyota/carcontroller.py b/opendbc/car/toyota/carcontroller.py
+index d0c3de05..7cdd3034 100644
+--- a/opendbc/car/toyota/carcontroller.py
++++ b/opendbc/car/toyota/carcontroller.py
+@@ -76,6 +76,7 @@ class CarController(CarControllerBase, GasInterceptorCarController):
+ 
+     self.accel = 0
+     self.prev_accel = 0
++    self.was_stopping = False
+     # *** end long control state ***
+ 
+     self.packer = CANPacker(dbc_names[Bus.pt])
+@@ -220,8 +221,14 @@ class CarController(CarControllerBase, GasInterceptorCarController):
+         # internal PCM gas command can get stuck unwinding from negative accel so we apply a generous rate limit
+         pcm_accel_cmd = actuators.accel
+         if CC.longActive:
++          # Quick launch: when pulling away from a stop, start the windup from zero instead of
++          # spending ~0.6 s unwinding the standstill hold (stopAccel) before any gas is requested
++          if (self.CP_SP.flags & ToyotaFlagsSP.QUICK_LAUNCH and self.was_stopping and not stopping and
++              actuators.accel > 0. and self.prev_accel < 0.):
++            self.prev_accel = 0.
+           pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT)
+         self.prev_accel = pcm_accel_cmd
++        self.was_stopping = stopping
+ 
+         # calculate amount of acceleration PCM should apply to reach target, given pitch.
+         # clipped to only include downhill angles, avoids erroneously unsetting PERMIT_BRAKING when stopping on uphills
+diff --git a/opendbc/sunnypilot/car/interfaces.py b/opendbc/sunnypilot/car/interfaces.py
+index c093528a..cbdc704c 100644
+--- a/opendbc/sunnypilot/car/interfaces.py
++++ b/opendbc/sunnypilot/car/interfaces.py
+@@ -188,6 +188,7 @@ def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params
+     toyota_stop_and_go_hack = int(params_dict.get("ToyotaStopAndGoHack", 0)) == 1
+     toyota_enhanced_bsm = int(params_dict.get("ToyotaEnhancedBsm", 0)) == 1
+     toyota_tss2_smooth = int(params_dict.get("ToyotaTSS2Smooth", 0)) == 1
++    toyota_quick_launch = int(params_dict.get("ToyotaQuickLaunch", 0)) == 1
+ 
+     if toyota_stock_long:
+       CP_SP.flags |= ToyotaFlagsSP.STOCK_LONGITUDINAL.value
+@@ -204,3 +205,7 @@ def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params
+ 
+     if toyota_tss2_smooth and CP.flags & ToyotaFlags.TSS2 and CP.openpilotLongitudinalControl:
+       CP_SP.flags |= ToyotaFlagsSP.TSS2_SMOOTH.value
++
++    # hybrids respond quickly, so they can skip unwinding the standstill hold when pulling away
++    if toyota_quick_launch and CP.flags & ToyotaFlags.HYBRID and CP.openpilotLongitudinalControl:
++      CP_SP.flags |= ToyotaFlagsSP.QUICK_LAUNCH.value
+diff --git a/opendbc/sunnypilot/car/toyota/values.py b/opendbc/sunnypilot/car/toyota/values.py
+index 702438a8..d5325194 100644
+--- a/opendbc/sunnypilot/car/toyota/values.py
++++ b/opendbc/sunnypilot/car/toyota/values.py
+@@ -16,6 +16,7 @@ class ToyotaFlagsSP(IntFlag):
+   STOP_AND_GO_HACK = 16
+   TSS2_SMOOTH = 32
+   ENHANCED_BSM = 64
++  QUICK_LAUNCH = 128
+ 
+ 
+ # kiBP, kiV for the PCM accel PID with TSS2_SMOOTH
+-- 
+2.56.0
+
